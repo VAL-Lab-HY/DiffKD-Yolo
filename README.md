@@ -16,37 +16,40 @@ Main training pipeline:
 
 - Detection training with **knowledge distillation**.
 - All experiment settings (teacher, hooked layers, loss weights, training) in one YAML config.
-- Self-contained teacher implementations in `models/teachers/` (no external repo imports).
-- Integrated **DiffKD** module in `models/modules/diffkd.py`.
+- Self-contained teacher implementations in `src/teachers/` (no external repo imports).
+- Integrated **DiffKD** module in `src/kd/diffkd.py`.
 - Compatible with the **Ultralytics** training workflow.
 
 ## Project Structure
 
 ```text
 DiffKD-Yolo/
-├── configs/
-│   └── distill/
-│       └── retinexformer_yolov10s.yaml   # Experiment config
+├── configs/                              # Experiment configs (student / teacher / distill / train)
+│   └── retinexformer_yolov10s.yaml
 ├── engine/
-│   ├── distill.py                        # Feature hooks + DiffKD feature loss
-│   └── trainer.py                        # Custom DetectionTrainer
-├── models/
+│   ├── distiller.py                      # Distiller: layer hooks + KD modules + teacher / LCE guidance → KD loss
+│   └── trainer.py                        # DetectionTrainer: Ultralytics loop + KD / LCE losses
+├── src/
+│   ├── kd/                               # KD modules, one per layer pair (distill.method)
+│   │   ├── __init__.py                   # KD_METHODS registry: build_kd_module(method, ...)
+│   │   ├── diffkd.py                     # DiffKD
+│   │   ├── feature.py                    # Plain feature KD (adapter + MSE)
+│   │   └── fgd.py                        # FGD: Focal and Global KD (CVPR 2022)
 │   ├── modules/
-│   │   ├── diffkd.py                     # DiffKD module
-│   │   ├── feature_kd.py                 # Plain feature KD (adapter + MSE)
-│   │   ├── fgd.py                        # FGD: Focal and Global KD (CVPR 2022)
-│   │   └── lce.py                        # Light Condition Encoder (from Salience-DETR)
+│   │   └── lce.py                        # Light Condition Encoder in the student (from Salience-DETR)
 │   └── teachers/
-│       ├── __init__.py                   # Teacher registry: build_teacher(type, **args)
+│       ├── __init__.py                   # Teacher registry: build_teacher / load_teacher
 │       ├── retinexformer.py              # Retinexformer (ICCV 2023)
 │       ├── irformer.py                   # IRFormer
 │       └── mbllen.py                     # MBLLEN
 ├── tools/
 │   ├── train.py                          # Training entry point
-│   └── inspect_model.py                  # Print module names / output channels
-├── utils/
-│   └── config.py                         # YAML loading + CLI overrides
-├── pretrained/                           # Teacher checkpoints (not tracked)
+│   ├── config.py                         # YAML loading + CLI overrides
+│   ├── inspect_model.py                  # Print student module names / output channels
+│   ├── inspect_teacher.py                # Print teacher module names / output shapes
+│   ├── prepare_exdark.py                 # ExDark → YOLO dataset conversion
+│   └── visualize_features.py             # Feature maps before / after KD
+├── LOL_v2_real.pth                       # Retinexformer teacher checkpoint (not tracked)
 ├── data/                                 # Dataset configs / data
 └── experiments/
     └── runs/                             # Training outputs (not tracked)
@@ -74,7 +77,7 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 pip install -r requirements.txt
 ```
 
-Download the Retinexformer LOL-v2-real checkpoint from the [official repo](https://github.com/caiyuanhao1998/Retinexformer) and place it at `pretrained/LOL_v2_real.pth`.
+Download the Retinexformer LOL-v2-real checkpoint from the [official repo](https://github.com/caiyuanhao1998/Retinexformer) and place it at the repository root as `LOL_v2_real.pth` (`teacher.checkpoint` in the config).
 
 ## Dataset Setup
 
@@ -115,13 +118,13 @@ names: ["class_name"]
 Run from the repository root:
 
 ```bash
-python tools/train.py configs/distill/retinexformer_yolov10s.yaml
+python tools/train.py configs/retinexformer_yolov10s.yaml
 ```
 
 Override any config entry with dotted `key=value` pairs:
 
 ```bash
-python tools/train.py configs/distill/retinexformer_yolov10s.yaml --opts train.epochs=100 train.batch=8 distill.loss_weight=0.2
+python tools/train.py configs/retinexformer_yolov10s.yaml --opts train.epochs=100 train.batch=8 distill.loss_weight=0.2
 ```
 
 The resolved config is saved to `<save_dir>/config.yaml` for reproducibility.
@@ -131,11 +134,11 @@ The resolved config is saved to `<save_dir>/config.yaml` for reproducibility.
 | Section | Description |
 |---|---|
 | `student.model` | Student checkpoint or YAML (e.g. `yolov10s.pt`) |
-| `teacher.type` | Key in `models/teachers/__init__.py:TEACHERS` |
+| `teacher.type` | Key in `src/teachers/__init__.py:TEACHERS` |
 | `teacher.checkpoint` | Teacher weights (BasicSR `params`, `state_dict`, raw state dict, or Ultralytics checkpoint) |
 | `teacher.input_size` | Teacher input is resized to `(S, S)`; omit to feed the student-sized batch |
 | `teacher.args` | Constructor arguments of the teacher |
-| `distill.method` | `diffkd` (default), `feature` (FitNets-style 1x1 adapter + MSE, `models/modules/feature_kd.py`) or `fgd` (Focal and Global KD, `models/modules/fgd.py`) |
+| `distill.method` | `diffkd` (default), `feature` (FitNets-style 1x1 adapter + MSE, `src/kd/feature.py`) or `fgd` (Focal and Global KD, `src/kd/fgd.py`) |
 | `distill.args` | Optional constructor arguments of the KD module (e.g. FGD `temp`, `alpha_fgd`, `beta_fgd`, `gamma_fgd`, `lambda_fgd`) |
 | `distill.loss_weight` | Global weight of the KD loss |
 | `distill.layers` | List of `{teacher, student, teacher_channels?, student_channels?, weight}` hook pairs |
@@ -147,7 +150,7 @@ Use `tools/inspect_model.py` to find module names and channels when choosing `di
 python tools/inspect_model.py --model yolov10s.pt --filter model.4
 ```
 
-To add a teacher, put its implementation in `models/teachers/` and register it in `TEACHERS`.
+To add a teacher, put its implementation in `src/teachers/` and register it in `TEACHERS`.
 
 ## FGD (Focal and Global Knowledge Distillation)
 
@@ -164,7 +167,7 @@ means, so the trainer multiplies them by the batch size to match the batch-summe
 detection loss. With `distill.darkness_weight`, the LCE darkness map re-weights the fg / bg masks.
 
 ```bash
-python tools/train.py configs/distill/yolo26m_yolo26s_p345_fgd.yaml
+python tools/train.py configs/yolo26m_yolo26s_p345_fgd.yaml
 ```
 
 The defaults follow the paper's RetinaNet config; tune `distill.args` / `distill.loss_weight` if the
@@ -179,7 +182,7 @@ it does not require the teacher checkpoint or saved KD adapters.
 ```bash
 python tools/visualize_features.py \
   --mode training \
-  --config configs/distill/retinexformer_yolov10s.yaml \
+  --config configs/retinexformer_yolov10s.yaml \
   --image /path/to/image.jpg \
   --before-student yolov10s.pt \
   --after-student experiments/runs/retinexformer_yolov10s_320_lce/weights/best.pt \
@@ -189,9 +192,8 @@ python tools/visualize_features.py \
 ```
 
 Here `model.4`, `model.6`, and `model.8` select backbone P3/P4/P5 in YOLOv10s.
-If `--layers` is omitted, the script uses the student layers in `distill.layers`:
-the current Retinexformer config selects **P2/P3/P5**, not P3/P4/P5. P4 may still
-change through training even though it has no direct KD loss in that config.
+If `--layers` is omitted, the script uses the student layers in `distill.layers`,
+which are the same P3/P4/P5 modules in the Retinexformer config.
 `--before-student` defaults to `student.model` in the config; pass the actual
 initial weights used for your run if they differ. `--after-student` must point to
 the detector trained with Retinexformer, not the Retinexformer `.pth` file.
@@ -217,7 +219,7 @@ For YOLO26m → YOLO26s, the three neck outputs feeding Detect are `model.16`
 grids are 80×80, 40×40, and 20×20. Train all three using:
 
 ```bash
-python tools/train.py configs/distill/yolo26m_yolo26s_p345_feature.yaml
+python tools/train.py configs/yolo26m_yolo26s_p345_feature.yaml
 ```
 
 Training now also saves `weights/transfer_last.pt` and `weights/transfer_best.pt`.
@@ -273,4 +275,4 @@ not class-specific saliency maps. DiffKD sampling uses `--seed` (default 0).
 ## Author
 
 - Full name: Nguyen Van Dat
-- Email: nvdat1601@gmai.com
+- Email: nvdat1601@gmail.com

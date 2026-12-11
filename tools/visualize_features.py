@@ -14,7 +14,7 @@ def get_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True, help="Path to one input image")
     parser.add_argument("--mode", choices=("transfer", "training"), default="transfer")
-    parser.add_argument("--config", default=str(ROOT / "configs/distill/yolo26m_yolo26s_p345_feature.yaml"))
+    parser.add_argument("--config", default=str(ROOT / "configs/yolo26m_yolo26s_p345_feature.yaml"))
     parser.add_argument("--transfer-checkpoint", help="transfer_last.pt or transfer_best.pt from training")
     parser.add_argument("--student", help="Student YOLO checkpoint (random-transfer demo only)")
     parser.add_argument("--before-student", help="YOLO weights before KD training; defaults to config student.model")
@@ -193,14 +193,15 @@ def main():
     from ultralytics import YOLO
     from ultralytics.data.augment import LetterBox
 
-    from utils.config import load_config
+    import src.modules.lce  # noqa: F401  registers the old checkpoint path models.modules.lce
+    from tools.config import load_config
 
     torch.manual_seed(args.seed)
     cfg = load_config(args.config)
     if args.mode == "training":
         visualize_training(args, cfg)
         return
-    from engine.distill import build_kd_module
+    from src.kd import build_kd_module
 
     checkpoint = None
     if args.transfer_checkpoint:
@@ -213,17 +214,15 @@ def main():
     teacher_cfg = checkpoint["teacher_cfg"] if checkpoint else cfg["teacher"]
     teacher_path = args.teacher or (checkpoint["teacher_path"] if checkpoint else teacher_cfg["checkpoint"])
     if teacher_cfg.get("type"):
-        from models.teachers import build_teacher
-        from tools.inspect_teacher import load_checkpoint
+        from src.teachers import load_teacher
 
-        teacher = build_teacher(teacher_cfg["type"], **teacher_cfg.get("args", {}))
-        load_checkpoint(teacher, teacher_path)
+        teacher = load_teacher(teacher_path, teacher_cfg["type"], teacher_cfg.get("args"))
     else:
         teacher = YOLO(teacher_path).model
     teacher = teacher.to(args.device).float().eval()
     student = checkpoint["model"] if checkpoint else YOLO(args.student or cfg["student"]["model"]).model
     if checkpoint is None and cfg["student"].get("lce"):
-        from models.modules.lce import attach_lce, find_lce
+        from src.modules.lce import attach_lce, find_lce
 
         if find_lce(student) is None:
             lce_cfg = {key: value for key, value in cfg["student"]["lce"].items() if key != "loss_weight"}

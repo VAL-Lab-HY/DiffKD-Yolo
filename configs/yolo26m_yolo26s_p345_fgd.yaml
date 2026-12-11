@@ -1,5 +1,5 @@
 # YOLO26m teacher → YOLO26s student (imgsz 640), FGD (Focal and Global KD, CVPR 2022,
-# models/modules/fgd.py) on the three neck features feeding Detect (P3 / P4 / P5), the analogue of
+# src/kd/fgd.py) on the three neck features feeding Detect (P3 / P4 / P5), the analogue of
 # the FPN levels distilled in the paper. Same family → same grids (80 / 40 / 20), only channels differ
 # (aligned by FGD's 1x1 conv on the student).
 

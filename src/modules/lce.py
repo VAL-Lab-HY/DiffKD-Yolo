@@ -1,6 +1,13 @@
+import sys
+
 import torch
 import torch.nn.functional as F
 from torch import nn
+
+# Checkpoints saved while this file was models/modules/lce.py pickle its classes under that path: alias it so
+# they still load (Ultralytics otherwise rejects them as YOLOv5 models). Importing this module enables it.
+for _old, _new in (("models", "src"), ("models.modules", "src.modules"), ("models.modules.lce", __name__)):
+    sys.modules.setdefault(_old, sys.modules[_new])
 
 
 class LightConditionEncoder(nn.Module):
@@ -74,9 +81,14 @@ class LCEStem(nn.Module):
         self.downsample = downsample
         _copy_layer_attrs(self, layer)
 
+    def estimate(self, images):
+        """Illumination map of ``images`` at the LCE resolution, without caching it."""
+        if self.downsample > 1:
+            images = F.avg_pool2d(images, self.downsample)
+        return self.lce(images)
+
     def forward(self, x):
-        img = F.avg_pool2d(x, self.downsample) if self.downsample > 1 else x
-        self.lce.illumination = self.lce(img)
+        self.lce.illumination = self.estimate(x)
         return self.layer(x)
 
 
@@ -138,10 +150,15 @@ def darkness_loss(illumination, images):
 
 
 def find_lce(model):
-    for m in model.modules():
-        if isinstance(m, LightConditionEncoder):
-            return m
-    return None
+    return next((m for m in model.modules() if isinstance(m, LightConditionEncoder)), None)
+
+
+def find_lce_stem(model):
+    return next((m for m in model.modules() if isinstance(m, LCEStem)), None)
+
+
+# Channels of the ``cond`` tensor returned by fuse_light_conditions, per mode
+COND_CHANNELS = {"residual": 1, "add": 1, "diff": 1, "concat": 2, "both": 3}
 
 
 def fuse_light_conditions(l_low: torch.Tensor, l_enh: torch.Tensor, mode: str = "residual"):
@@ -153,6 +170,7 @@ def fuse_light_conditions(l_low: torch.Tensor, l_enh: torch.Tensor, mode: str = 
         mode:
             - 'residual' (default): delta_L = clamp(L_enh - L_low, min=0). Shape (B, 1, H, W).
               Measures the illumination gained by the teacher's enhancement.
+            - 'add': L_low + L_enh. Shape (B, 1, H, W).
             - 'concat': torch.cat([L_low, L_enh], dim=1). Shape (B, 2, H, W).
             - 'diff': abs(L_enh - L_low). Shape (B, 1, H, W).
             - 'both': torch.cat([L_low, L_enh, delta_L], dim=1). Shape (B, 3, H, W).
@@ -169,6 +187,8 @@ def fuse_light_conditions(l_low: torch.Tensor, l_enh: torch.Tensor, mode: str = 
 
     if mode == "residual":
         cond = delta
+    elif mode == "add":
+        cond = l_low + l_enh
     elif mode == "concat":
         cond = torch.cat([l_low, l_enh], dim=1)
     elif mode == "diff":
@@ -176,7 +196,7 @@ def fuse_light_conditions(l_low: torch.Tensor, l_enh: torch.Tensor, mode: str = 
     elif mode == "both":
         cond = torch.cat([l_low, l_enh, delta], dim=1)
     else:
-        raise ValueError(f"Unknown fusion mode: '{mode}'. Expected 'residual', 'concat', 'diff', or 'both'.")
+        raise ValueError(f"Unknown fusion mode: '{mode}'. Expected one of {list(COND_CHANNELS)}.")
 
     # Spatial weight: regions where the teacher brought the largest illumination improvement
     weight = delta

@@ -1,0 +1,47 @@
+# YOLO12x teacher → YOLO12s student (imgsz 640), DiffKD (src/kd/diffkd.py) on the three
+# backbone outputs P3 / P4 / P5. Same architecture family → same grids (80 / 40 / 20), only channels
+# differ: the teacher maps are compressed by DiffKD's AutoEncoder (use_ae is auto-on when
+# teacher_channels > student_channels) and the student is aligned by a 1x1 conv.
+#
+# YOLO12 backbone (ultralytics/cfg/models/12/yolo12.yaml):
+#   model.4  C3k2   P3/8   s: 256 ch | x: 768 ch
+#   model.6  A2C2f  P4/16  s: 256 ch | x: 768 ch
+#   model.8  A2C2f  P5/32  s: 512 ch | x: 768 ch
+
+student:
+  model: yolo12s.pt
+
+teacher:
+  checkpoint: yolo12x.pt     # Ultralytics checkpoint; use YOLO12x fine-tuned on the same dataset
+                             # no input_size: the teacher sees the same 640 batch as the student
+
+distill:
+  method: diffkd
+  loss_weight: 0.1
+  args:                      # DiffKD hyper-parameters (src/kd/diffkd.py:DiffKD)
+    inference_steps: 5
+    num_train_timesteps: 500
+    # use_ae: true           # default: teacher_channels > student_channels
+    # ae_channels: 384       # default: teacher_channels // 2
+  # channels are inferred from the hooked blocks (cv2 of C3k2 / A2C2f)
+  layers:
+    - name: P3
+      teacher: model.4       # backbone P3 (C3k2, 768 ch), 80x80
+      student: model.4       # backbone P3 (C3k2, 256 ch), 80x80
+      weight: 1.0
+    - name: P4
+      teacher: model.6       # backbone P4 (A2C2f, 768 ch), 40x40
+      student: model.6       # backbone P4 (A2C2f, 256 ch), 40x40
+      weight: 1.0
+    - name: P5
+      teacher: model.8       # backbone P5 (A2C2f, 768 ch), 20x20
+      student: model.8       # backbone P5 (A2C2f, 512 ch), 20x20
+      weight: 1.0
+
+train:
+  data: data/coco.yaml
+  epochs: 50
+  batch: 16
+  imgsz: 640
+  project: experiments/runs
+  name: yolo12x_yolo12s_p345_diffkd

@@ -1,6 +1,6 @@
-# Retinexformer (LOL-v2-real) teacher at 320x320 → YOLOv10s student (imgsz 640), DiffKD on P2 / P3 / P5.
-# At 320 the teacher maps match P2 / P3 exactly (no feature resizing); P5 is a 4x antialiased downsample.
-# The student carries a Light Condition Encoder (LCE) whose darkness map modulates P2 / P3 / P5 and
+# Retinexformer (LOL-v2-real) teacher at 320x320 → YOLOv10s student (imgsz 640), DiffKD on backbone P3 / P4 / P5
+# (model.4 / 6 / 8). The teacher maps (320 / 160 / 80) are 4x antialiased downsamples to the student grids (80 / 40 / 20).
+# The student carries a Light Condition Encoder (LCE) whose darkness map modulates P2 / P3 / P4 (model.2 / 4 / 6) and
 # weights the KD loss.
 
 student:
@@ -13,8 +13,8 @@ student:
     loss_weight: 1.0         # Salience-DETR loss_darkness: L1(1 - L, 1 - luminance)
 
 teacher:
-  type: retinexformer                       # key in models/teachers/__init__.py:TEACHERS
-  checkpoint: pretrained/LOL_v2_real.pth    # BasicSR checkpoint (key "params")
+  type: retinexformer                       # key in src/teachers/__init__.py:TEACHERS
+  checkpoint: LOL_v2_real.pth               # BasicSR checkpoint (key "params")
   input_size: 320                           # teacher input resized to (S, S); must be divisible by 4
   args:                                     # = Retinexformer/Options/RetinexFormer_LOL_v2_real.yml
     in_channels: 3
@@ -27,16 +27,16 @@ distill:
   loss_weight: 0.1
   darkness_weight: true      # weight the KD loss by the residual enhancement map Delta_L
   lce_guidance: true         # feed LCE(I_low) ⨁ LCE(I_enh) as condition into KD-Diffusion
-  lce_fusion_mode: residual  # 'residual' (1 ch), 'concat' (2 ch), or 'diff' (1 ch)
+  lce_fusion_mode: residual  # 'residual' / 'add' / 'diff' (1 ch), 'concat' (2 ch) or 'both' (3 ch)
   # teacher_channels / student_channels are optional: omitted → inferred from the hooked module.
   # With student.lce, model.{i} is the LCE-modulated output of layer i.
   layers:
-    - teacher: body.0.denoiser.encoder_layers.0.0   
-      student: model.4                             
+    - teacher: body.0.denoiser.encoder_layers.0.0   # 40 ch, 320x320 → 80x80
+      student: model.4                              # P3, 80x80
       teacher_channels: 40
       weight: 1.0
-    - teacher: body.0.denoiser.decoder_layers.0.2    
-      student: model.6                             
+    - teacher: body.0.denoiser.decoder_layers.0.2   # 80 ch, 160x160 → 40x40
+      student: model.6                              # P4, 40x40
       teacher_channels: 80
       weight: 1.25
     - teacher: body.0.denoiser.bottleneck           # 160 ch, 80x80 → 20x20

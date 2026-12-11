@@ -5,7 +5,7 @@ Differences from the original:
 
 - GT boxes come in the Ultralytics format (normalized ``xyxy`` + ``batch_idx``) instead of pixel
   boxes + ``img_metas``; the foreground mask is built vectorized instead of a per-box Python loop.
-- Same interface as ``DiffKD`` / ``FeatureKD``: returns ``(student_feat, teacher_feat, loss, None)``.
+- Same interface as the other KD modules (see src/kd/__init__.py): returns ``(student_feat, teacher_feat, loss, None)``.
 - Optional ``weight`` (B, 1, H, W) (e.g. the LCE darkness map) re-weights the focal fg / bg masks.
 - ``targets=None`` (e.g. in tools/visualize_features.py) treats the whole map as background.
 """

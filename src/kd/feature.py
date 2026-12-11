@@ -6,7 +6,7 @@ from torch import nn
 class FeatureKD(nn.Module):
     """FitNets-style feature KD: 1x1 conv adapter on the student feature + MSE to the teacher feature.
 
-    Same interface as ``DiffKD`` so ``FeatureLoss`` can swap them: returns
+    Same interface as the other KD modules (see src/kd/__init__.py): returns
     ``(student_feat, teacher_feat, kd_loss, aux_loss)`` with ``aux_loss = None``.
     """
 

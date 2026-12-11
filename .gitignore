@@ -1,12 +1,14 @@
 __pycache__
 .DS_Store
 
-# Pretrained weights
-pretrained/*
-!pretrained/.gitkeep
+# Model weights (teacher checkpoints, Ultralytics .pt downloads and runs)
+*.pt
+*.pth
 
-# Training runs
+# Training runs and visualizations
+runs/
 experiments/runs/
+experiments/feature_maps*/
 
 # Local ExDark originals and generated YOLO dataset
 ExDark/

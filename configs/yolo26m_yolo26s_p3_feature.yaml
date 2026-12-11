@@ -1,5 +1,5 @@
 # YOLO26m teacher → YOLO26s student (imgsz 640), plain feature KD (FitNets-style 1x1 adapter + MSE,
-# models/modules/feature_kd.py) on P3 only, for small objects. Same architecture family, so the
+# src/kd/feature.py) on P3 only, for small objects. Same architecture family, so the
 # teacher and student P3 maps share the 80x80 grid (no feature resizing); only channels differ.
 
 student:

@@ -7,14 +7,14 @@ import torch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from models.teachers import build_teacher  # noqa: E402
-from utils.config import load_config  # noqa: E402
+from src.teachers import load_teacher  # noqa: E402
+from tools.config import load_config  # noqa: E402
 
 
 def get_args():
     parser = argparse.ArgumentParser(description="Load checkpoint teacher, in các module và output size tương ứng")
 
-    parser.add_argument("--config", type=str, default="configs/distill/retinexformer_yolov10s.yaml")
+    parser.add_argument("--config", type=str, default="configs/retinexformer_yolov10s.yaml")
     parser.add_argument("--checkpoint", type=str, default=None, help="Mặc định lấy teacher.checkpoint trong config.")
     parser.add_argument("--imgsz", type=int, default=None, help="Mặc định lấy teacher.input_size trong config.")
     parser.add_argument("--depth", type=int, default=6, help="Độ sâu tên module, vd 4 -> 'body.0.denoiser.bottleneck'. 0 = in tất cả.")
@@ -22,16 +22,6 @@ def get_args():
     parser.add_argument("--device", type=str, default="cpu")
 
     return parser.parse_args()
-
-
-def load_checkpoint(model, path):
-    """Load BasicSR (``params``), ``state_dict`` hoặc raw state_dict với strict=True."""
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
-    for key in ("params", "params_ema", "state_dict"):
-        if isinstance(ckpt, dict) and key in ckpt:
-            ckpt = ckpt[key]
-            break
-    model.load_state_dict(ckpt, strict=True)
 
 
 def shape_of(out):
@@ -53,8 +43,7 @@ def main():
     imgsz = args.imgsz or teacher_cfg.get("input_size") or 640
     kd_layers = {layer["teacher"] for layer in cfg.get("distill", {}).get("layers", [])}
 
-    model = build_teacher(teacher_cfg["type"], **teacher_cfg.get("args", {}))
-    load_checkpoint(model, checkpoint)
+    model = load_teacher(checkpoint, teacher_cfg.get("type"), teacher_cfg.get("args"))
     model = model.float().eval().to(args.device)
 
     records = []
